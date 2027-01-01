@@ -8,7 +8,7 @@ $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $stage = [IO.Directory]::CreateTempSubdirectory('scopedfs-check-').FullName
 Push-Location -LiteralPath $root
 try {
-    $compiler = if ($env:BLOOD_BIN) { $env:BLOOD_BIN } else { (Get-Command blood -CommandType Application).Source }
+    $compiler = if ($env:BLOOD_BIN) { $env:BLOOD_BIN } else { (Get-Command blood -CommandType Application | Select-Object -First 1).Source }
     $doctor = & aorta doctor | ConvertFrom-Json
     if (!$doctor.ok -or $doctor.aorta -cne '0.3.2' -or $doctor.version -cnotmatch '^blood 0\.0\.30(\s|$)' -or
         (Resolve-Path -LiteralPath $doctor.executable).Path -ne (Resolve-Path -LiteralPath $compiler).Path) {
@@ -19,7 +19,7 @@ try {
     & $compiler test --frozen --offline --engine native
     $suffix = if ($IsWindows) { '.exe' } else { '' }
     & $compiler build --frozen --offline owner.main -o "$stage/owner$suffix"
-    $flags = if ($IsLinux) { @('-pthread') } else { @() }
+    $flags = @(if ($IsLinux) { '-pthread' })
     $clang = if ($env:BLOOD_CC) { $env:BLOOD_CC } else { 'clang' }
     & $clang -std=c11 -Ilibrary tests/checkpoint_probe.c library/scoped_native.c library/checkpoint.c @flags -o "$stage/probe$suffix"
     node tests/checkpoint_acceptance.cjs "$stage/probe$suffix"

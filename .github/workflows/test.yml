@@ -61,7 +61,7 @@ jobs:
               New-Item -ItemType Directory compiler | Out-Null
               tar -xzf $name -C compiler
               $env:BLOOD_BIN = (Resolve-Path compiler/blood).Path
-              $env:BLOOD_CC = (Get-Command clang-19 -CommandType Application).Source
+              $env:BLOOD_CC = (Get-Command clang-19 -CommandType Application | Select-Object -First 1).Source
           }
           if ((& $env:BLOOD_BIN --version) -cnotmatch '^blood 0\.0\.30(\s|$)') { throw 'Unexpected compiler version' }
           $env:BLOOD_CACHE_DIR = "$env:RUNNER_TEMP/scopedfs-cache"

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.2.0.schema.json",
+  "specVersion": "1.2.0",
+  "name": "scopedfs",
+  "version": "0.1.0",
+  "kind": "package",
+  "summary": "A Blood library that lets a host grant a component access to one named file or storage slot through an opaque handle.",
+  "url": "https://github.com/CoreyRo/blood-scoped-fs",
+  "documentation": "https://github.com/CoreyRo/blood-scoped-fs/blob/main/docs/usage.md",
+  "license": "MIT",
+  "blood": {
+    "testedVersions": ["0.0.30"],
+    "notes": "The workspace pins Blood 0.0.30 and builds native C sources on Windows x64 and Linux x86-64."
+  },
+  "platforms": ["windows", "linux"],
+  "maturity": "experimental",
+  "topics": ["filesystem", "capabilities", "checkpoints"],
+  "packages": [
+    {
+      "path": "library",
+      "releaseTag": "v{version}",
+      "access": [
+        {
+          "kind": "Fs",
+          "reason": "Native code opens the host directory, reads approved files, inventories session entries and writes checkpoints and index records."
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "summary": "Pin the library subdirectory to a full Git commit and set allow_ffi to true on each direct dependency. Keep the directory owner and Bootstrap service in the host and pass the consumer a handle and its matching operations."
+  },
+  "safety": {
+    "notes": [
+      "Review the pinned native code before linking it into the host process. Components with independent filesystem access can still use it.",
+      "A read grant follows the approved name. Replacing the file can change the bytes returned by the next read."
+    ]
+  }
+}

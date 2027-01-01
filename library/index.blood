@@ -1,0 +1,40 @@
+namespace scopedfs
+
+pub extern service IndexAdmin {
+    priv fn separate(index: u64, corpus: u64) -> i32 = "sf_index_separate"
+    priv fn check(root: u64) -> i32 = "sf_index_private"
+}
+pub extern service IndexOps {
+    priv fn publish(root: u64, digest: [u8], slot: u64, payload: [u8]) -> i32 = "sf_index_publish"
+}
+
+pub struct IndexOwner { priv root: u64 }
+pub struct IndexSlot { priv root: u64, priv generation: str, priv slot: u64, priv reader: ExactRead }
+
+pub fn open_index(root: OwnerRoot) -> Option<IndexOwner> needs { Bootstrap, IndexAdmin } {
+    if IndexAdmin.check(owner_token(root)) != 1 { return .None }
+    .Some(IndexOwner { root: owner_token(root) })
+}
+
+pub fn index_separate(index: IndexOwner, corpus: OwnerRoot) -> bool needs { Bootstrap, IndexAdmin } {
+    IndexAdmin.separate(index.root, owner_token(corpus)) == 1
+}
+
+pub fn grant_index(owner: IndexOwner, generation: str, slot: u64) -> Option<IndexSlot> {
+    if generation.len() != 64 || slot >= 4 { return .None }
+    for i in 0..64 {
+        let c = generation.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None }
+    }
+    let reader = ExactRead { root: owner.root, name: "$generation-$slot.json", bound: 1048576 }
+    .Some(IndexSlot { root: owner.root, generation: generation.clone(), slot, reader: move reader })
+}
+
+pub fn index_read(cap: IndexSlot) -> Option<Vec<u8>> needs { ReadOps, IndexAdmin } {
+    if IndexAdmin.check(cap.root) != 1 { return .None }
+    read(cap.reader)
+}
+
+pub fn index_publish(cap: IndexSlot, payload: [u8]) -> bool needs { IndexOps } {
+    payload.len > 0 && payload.len <= 1048576 && IndexOps.publish(cap.root, cap.generation, cap.slot, payload) == 1
+}

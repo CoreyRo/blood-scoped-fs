@@ -1,0 +1,84 @@
+name: Native checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BLOOD_TOOLCHAIN: local
+      BLOOD_TOOLCHAIN_AUTO: '0'
+      AORTA_NO_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.21.1'
+      - name: Install Linux native compiler
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-19 lld-19
+      - name: Verify Blood 0.0.30 and build Aorta 0.3.2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tools = New-Item -ItemType Directory "$env:RUNNER_TEMP/scopedfs-tools"
+          Set-Location -LiteralPath $tools.FullName
+          if ($IsWindows) {
+              $name = 'blood-0.0.30-windows-x86_64.zip'
+              $expected = 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec'
+          } else {
+              $name = 'blood-0.0.30-linux-x86_64.tar.gz'
+              $expected = '634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab'
+          }
+          $url = "https://github.com/anomalyco/blood/releases/download/v0.0.30/$name"
+          curl --disable --fail --location --retry 3 --proto '=https' --proto-redir '=https' -o $name $url
+          if ((Get-FileHash -LiteralPath $name).Hash -ne $expected) { throw 'Unexpected compiler archive' }
+          if ($IsWindows) {
+              Expand-Archive -LiteralPath $name -DestinationPath compiler
+              $env:BLOOD_BIN = (Resolve-Path compiler/bin/blood.exe).Path
+              $env:BLOOD_CC = (Resolve-Path "$env:ProgramFiles/LLVM/bin/clang.exe").Path
+          } else {
+              New-Item -ItemType Directory compiler | Out-Null
+              tar -xzf $name -C compiler
+              $env:BLOOD_BIN = (Resolve-Path compiler/blood).Path
+              $env:BLOOD_CC = (Get-Command clang-19 -CommandType Application).Source
+          }
+          if ((& $env:BLOOD_BIN --version) -cnotmatch '^blood 0\.0\.30(\s|$)') { throw 'Unexpected compiler version' }
+          $env:BLOOD_CACHE_DIR = "$env:RUNNER_TEMP/scopedfs-cache"
+          $revision = 'a28c88f76450fe0656da3aeb6325337e6d456f93'
+          git init --quiet aorta
+          git -C aorta config core.autocrlf false
+          git -C aorta fetch --depth=1 https://github.com/CoreyRo/Aorta.git $revision
+          git -C aorta checkout --quiet --detach FETCH_HEAD
+          if ((git -C aorta rev-parse HEAD) -cne $revision) { throw 'Unexpected Aorta source' }
+          if ($IsWindows) {
+              & ./aorta/Build.ps1 -Database "$tools/aorta-db"
+          } else {
+              sh ./aorta/build.sh
+          }
+          "$tools/aorta/bin" >> $env:GITHUB_PATH
+          "BLOOD_BIN=$env:BLOOD_BIN" >> $env:GITHUB_ENV
+          "BLOOD_CC=$env:BLOOD_CC" >> $env:GITHUB_ENV
+          "BLOOD_CACHE_DIR=$env:BLOOD_CACHE_DIR" >> $env:GITHUB_ENV
+      - name: Check, lint, run native tests and consume the pinned library subdirectory
+        run: ./scripts/ci/verify.ps1

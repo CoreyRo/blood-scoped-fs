@@ -1,0 +1,9 @@
+namespace scopedfs
+
+test "exact grant names accept data components and reject cross-platform aliases" {
+    for name in ["folder/report.txt", ".notes", "résumé/表.csv", "console.json"] { assert readable_name(name) }
+    for name in [".", "..", "../file", "dir//file", "x/", "/x", "file.", "file ",
+        "x:stream", "x\\y", "?any", "link*", "cOn.TxT", "x/LPT1", "conout$", "a\u{0}b"] {
+        assert !readable_name(name)
+    }
+}

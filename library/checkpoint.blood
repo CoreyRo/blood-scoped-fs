@@ -1,0 +1,65 @@
+namespace scopedfs
+
+// The trusted initializer creates the ledger exclusively and flushes its parent.
+pub const CHECKPOINT_HEADER: str = "SCOPEDFS-CHECKPOINT-V1\n"
+pub const CHECKPOINT_LIMIT: u64 = 131072
+pub const CHECKPOINT_SLOTS: u64 = 1024
+
+pub extern service CheckpointAdmin {
+    priv fn initialize(root: u64) -> u64 = "sf_checkpoint_initialize"
+    priv fn acquire(root: u64) -> u64 = "sf_checkpoint_open"
+    priv fn revoke(store: u64) = "sf_checkpoint_close"
+}
+pub extern service CheckpointOps {
+    priv fn memory_read(store: u64, mut dst: [u8]) -> i32 = "sf_checkpoint_memory_read"
+    priv fn memory_replace(store: u64, data: [u8]) -> i32 = "sf_checkpoint_memory_replace"
+    priv fn status(store: u64, slot: u64) -> i32 = "sf_checkpoint_state"
+    priv fn reserve(store: u64, slot: u64) -> i32 = "sf_checkpoint_claim"
+    priv fn publish(store: u64, slot: u64, data: [u8]) -> i32 = "sf_checkpoint_commit"
+    priv fn load(store: u64, slot: u64, mut dst: [u8]) -> i32 = "sf_checkpoint_read"
+}
+pub struct CheckpointOwner { priv store: u64 }
+pub struct CheckpointMemory { priv store: u64 }
+pub struct CheckpointSlot { priv store: u64, priv slot: u64 }
+
+pub fn open_checkpoints(root: OwnerRoot) -> Option<CheckpointOwner> needs { Bootstrap, CheckpointAdmin } {
+    let store = CheckpointAdmin.acquire(owner_token(root))
+    if store == 0 { return .None }
+    .Some(CheckpointOwner { store })
+}
+pub fn initialize_checkpoints(root: OwnerRoot) -> Option<CheckpointOwner> needs { Bootstrap, CheckpointAdmin } {
+    let store = CheckpointAdmin.initialize(owner_token(root))
+    if store == 0 { return .None }
+    .Some(CheckpointOwner { store })
+}
+pub fn grant_memory(owner: CheckpointOwner) -> CheckpointMemory needs { Bootstrap } {
+    CheckpointMemory { store: owner.store }
+}
+pub fn checkpoint_memory_read(cap: CheckpointMemory) -> Option<Vec<u8>> needs { CheckpointOps } {
+    let raw = std.bytes.Bytes.zeroed(65536)
+    let dst = raw.slice_mut(0,65536)
+    let count = CheckpointOps.memory_read(cap.store,mut dst)
+    if count < 0 || count > 65536 { return .None }
+    .Some(raw.view_of()[0..count.to_u64()].to_vec())
+}
+pub fn checkpoint_memory_replace(cap: CheckpointMemory, data: [u8]) -> bool needs { CheckpointOps } {
+    data.len <= 65536 && CheckpointOps.memory_replace(cap.store,data) == 1
+}
+pub fn close_checkpoints(owner: CheckpointOwner) needs { Bootstrap, CheckpointAdmin } { CheckpointAdmin.revoke(owner.store) }
+pub fn grant_checkpoint(owner: CheckpointOwner, slot: u64) -> Option<CheckpointSlot> needs { Bootstrap } {
+    if slot >= CHECKPOINT_SLOTS { return .None }
+    .Some(CheckpointSlot { store: owner.store, slot })
+}
+// -1 means unavailable or invalid, 0 empty, 1 claimed, 2 published.
+pub fn checkpoint_state(cap: CheckpointSlot) -> i32 needs { CheckpointOps } { CheckpointOps.status(cap.store, cap.slot) }
+pub fn checkpoint_claim(cap: CheckpointSlot) -> bool needs { CheckpointOps } { CheckpointOps.reserve(cap.store, cap.slot) == 1 }
+pub fn checkpoint_commit(cap: CheckpointSlot, data: [u8]) -> bool needs { CheckpointOps } {
+    data.len <= CHECKPOINT_LIMIT && CheckpointOps.publish(cap.store, cap.slot, data) == 1
+}
+pub fn checkpoint_read(cap: CheckpointSlot) -> Option<Vec<u8>> needs { CheckpointOps } {
+    let raw = std.bytes.Bytes.zeroed(CHECKPOINT_LIMIT)
+    let dst = raw.slice_mut(0, CHECKPOINT_LIMIT)
+    let count = CheckpointOps.load(cap.store, cap.slot, mut dst)
+    if count < 0 || count.to_u64() > CHECKPOINT_LIMIT { return .None }
+    .Some(raw.view_of()[0..count.to_u64()].to_vec())
+}

@@ -1,0 +1,29 @@
+name: Blood Scanner
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.21.1'
+      - name: Verify scanner digest and check repository and fetched package
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=https://github.com/hashgraph-online/blood-scanner/releases/download/v0.20.2/blood-scanner-linux-x86_64
+          scanner="$RUNNER_TEMP/blood-scanner-linux-x86_64"
+          curl --disable --fail --location --retry 3 --proto '=https' --proto-redir '=https' -o "$scanner" "$url"
+          node scripts/ci/scan.cjs "$scanner"

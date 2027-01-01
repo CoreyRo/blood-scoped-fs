@@ -1,0 +1,22 @@
+namespace owner
+
+test "owner revokes exact reads and preserves each subscriber's bound" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, scopedfs.Bootstrap, scopedfs.ReadOps } {
+        let tmp = std.r#test.TempDir.with_prefix("scoped-fs-exact")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(tmp.join("authorized.txt")?, "sample")?
+        let assert .Some(root) = scopedfs.open_owner(tmp.path())
+        let assert .Some(file) = scopedfs.grant_read(root, "authorized.txt", 6)
+        let assert .Some(small) = scopedfs.grant_read(root, "authorized.txt", 5)
+        assert consumer.observe(small).is_none()
+        let assert .Some(data) = consumer.observe(file)
+        assert std.text.from_utf8_slice(data)? == "sample"
+        for name in ["../other", "/other", "bad//file", "NUL.txt", "de?vice", "a:b", "end."] {
+            assert scopedfs.grant_read(root, name, 8).is_none()
+        }
+        scopedfs.close_owner(root)
+        let assert .Some(next) = scopedfs.open_owner(tmp.path())
+        defer scopedfs.close_owner(next)
+        assert consumer.observe(file).is_none()
+    }
+}

@@ -1,0 +1,12 @@
+*.exe
+*.obj
+*.o
+*.pdb
+/build/
+/out/
+.blood/
+.blood-stage-*/
+.blood-link-*/
+/dirflush-proof.c
+/checkpoint-debug.c
+/ck-staging-*/

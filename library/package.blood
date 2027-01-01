@@ -1,0 +1,30 @@
+Package {
+    name: "scopedfs"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "sf_root_open",
+            "sf_root_close",
+            "sf_read_exact",
+            "sf_session_reserve_new",
+            "sf_session_retire",
+            "sf_session_inventory",
+            "sf_checkpoint_open",
+            "sf_checkpoint_close",
+            "sf_checkpoint_initialize",
+            "sf_checkpoint_memory_read",
+            "sf_checkpoint_memory_replace",
+            "sf_checkpoint_state",
+            "sf_index_separate",
+            "sf_index_private",
+            "sf_index_publish",
+            "sf_checkpoint_claim",
+            "sf_checkpoint_commit",
+            "sf_checkpoint_read"
+        ]
+        windows: Link { c_sources: ["scoped_native.c", "checkpoint.c", "index.c", "inventory.c"] }
+        linux: Link { c_sources: ["scoped_native.c", "checkpoint.c", "index.c", "inventory.c"], libs: ["pthread"] }
+    }
+}

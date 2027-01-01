@@ -1,0 +1,62 @@
+namespace owner
+
+test "scoped inventory reserves empty sessions and rejects changed bytes, ambiguous names and stale frontier claims" {
+    provide { std.sys.Host, scopedfs.Bootstrap, scopedfs.SessionInventory, scopedfs.SessionRetirement, scopedfs.ReadOps } {
+        let dir = std.r#test.TempDir.with_prefix("scoped-inventory")?
+        defer dir.close_quiet()
+        let assert .Some(root) = scopedfs.open_owner(dir.path())
+        defer scopedfs.close_owner(root)
+        let assert .Some(empty) = scopedfs.session_inventory(root)
+        assert empty.is_empty() && scopedfs.session_reserve_new(root) && !scopedfs.session_reserve_new(root)
+        let assert .Some(initial) = scopedfs.session_inventory(root)
+        assert initial == ["memory.txt"]
+        assert scopedfs.session_v1_read(root,"memory.txt") == .Some(Vec.new<u8>())
+        assert !scopedfs.session_v1_retire(root,0)
+        std.sys.Fs.write_atomic(dir.join("state-0.json")?,"{}")?
+        let assert .Some(names) = scopedfs.session_inventory(root)
+        let expected = [Vec.new<u8>(),std.text.into_bytes("{}").into_vec()].to_vec()
+        assert scopedfs.session_v1_unchanged(root,names,expected,false)
+        std.sys.Fs.write_atomic(dir.join("state-0.json")?,"[]")?
+        assert !scopedfs.session_v1_unchanged(root,names,expected,false)
+        assert !scopedfs.session_v1_retire(root,1)
+        assert scopedfs.session_v1_retire(root,0) && !scopedfs.session_v1_retire(root,0)
+        let assert .Some(marker) = scopedfs.session_v1_read(root,"claim-0")
+        assert marker == std.text.into_bytes("claimed\n").into_vec()
+        std.sys.Fs.write_atomic(dir.join("claim-0")?,"invalid\n")?
+        assert scopedfs.session_v1_read(root,"claim-0").is_none()
+        std.sys.Fs.write_atomic(dir.join("state-00.json")?,"{}")?
+        assert scopedfs.session_inventory(root).is_none()
+        assert scopedfs.session_v1_read(root,"memory.txt").is_none()
+        assert scopedfs.session_v1_read(root,"state-00.json").is_none()
+        assert scopedfs.session_v1_read(root,"../outside").is_none()
+    }
+}
+
+test "scoped inventory rejects directory entries, hard links and directory aliases" {
+    provide { std.sys.Host, scopedfs.Bootstrap, scopedfs.SessionInventory, scopedfs.SessionRetirement } {
+        let fixture = std.r#test.TempDir.with_prefix("scoped-inventory-alias")?
+        defer fixture.close_quiet()
+        let scope = fixture.join("session")?
+        std.sys.Fs.create_dir_mode(scope,448)?
+        let assert .Some(root) = scopedfs.open_owner(scope)
+        defer scopedfs.close_owner(root)
+        let assert .Some(node) = std.sys.which("node",.BinaryOnly)
+        let cmd = std.sys.command(node)
+        cmd.cwd = fixture.path().clone()
+        cmd.args = ["-e",r#"const fs=require('node:fs'),path=require('node:path');
+            fs.writeFileSync('outside','private');
+            fs.linkSync('outside','session/memory.txt');
+            fs.symlinkSync(path.resolve('session'),'alias',process.platform==='win32'?'junction':'dir');"#]
+        cmd.timeout_ns = 5000000000
+        let result = std.sys.run_bytes(cmd,4096)?
+        if result.status != (std.sys.Exit.Code { code: 0 }) { std.sys.Stdio.write_out(std.text.from_utf8_lossy(result.stderr))? }
+        assert result.status == (std.sys.Exit.Code { code: 0 })
+        assert scopedfs.session_inventory(root).is_none()
+        assert !scopedfs.session_reserve_new(root)
+        assert scopedfs.open_owner(fixture.join("alias")?).is_none()
+        std.sys.Fs.remove(std.path.join(scope,"memory.txt"))?
+        std.sys.Fs.create_dir(std.path.join(scope,"memory.txt"))?
+        assert scopedfs.session_inventory(root).is_none()
+        assert !scopedfs.session_reserve_new(root)
+    }
+}

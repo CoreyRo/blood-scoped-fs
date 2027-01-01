@@ -1,0 +1,71 @@
+namespace scopedfs
+
+// Only the host can inspect these fixed v1 checkpoint slots. Unknown names
+// invalidate the entire directory and never cross the capability boundary.
+pub extern service SessionRetirement {
+    priv fn reserve(root: u64) -> i32 = "sf_session_reserve_new"
+    priv fn retire(root: u64, frontier: u64) -> i32 = "sf_session_retire"
+}
+
+pub extern service SessionInventory {
+    priv fn inspect(root: u64, mut slots: [u8]) -> i32 = "sf_session_inventory"
+}
+
+pub fn session_inventory(root: OwnerRoot) -> Option<Vec<str>> needs { Bootstrap, SessionInventory } {
+    let bits = std.bytes.Bytes.zeroed(259)
+    let dst = bits.slice_mut(0,259)
+    if SessionInventory.inspect(owner_token(root),mut dst) != 1 { return .None }
+    let names: Vec<str> = []
+    if bits.byte(0) != 0 { names.push("memory.txt") }
+    for i in 0..129 { if bits.byte(1+i) != 0 { names.push("state-$i.json") } }
+    for i in 0..128 { if bits.byte(130+i) != 0 { names.push("claim-$i") } }
+    if bits.byte(258) != 0 { names.push("checkpoints.bin") }
+    .Some(move names)
+}
+
+// Bounded reads only for v1 records classified by the fixed inventory. A
+// checkpoint ledger has its own validator and never uses this path.
+priv fn session_v1_read_validated(root: OwnerRoot, name: str) -> Option<Vec<u8>> needs { Bootstrap, ReadOps } {
+    let bound: u64 = if name == "memory.txt" { 65536 } else if name.starts_with("state-") {
+        if !(for i in 0..129 { if name == "state-$i.json" { break true } } else { false }) { return .None }
+        131072
+    } else if name.starts_with("claim-") {
+        if !(for i in 0..128 { if name == "claim-$i" { break true } } else { false }) { return .None }
+        8
+    } else { return .None }
+    let .Some(cap) = grant_read(root,name,bound) else { return .None }
+    let .Some(data) = read(cap) else { return .None }
+    if bound == 8 && data != std.text.into_bytes("claimed\n").into_vec() { return .None }
+    .Some(move data)
+}
+
+pub fn session_v1_read(root: OwnerRoot, name: str) -> Option<Vec<u8>> needs { Bootstrap, SessionInventory, ReadOps } {
+    let .Some(names) = session_inventory(root) else { return .None }
+    if !names.contains(name) { return .None }
+    session_v1_read_validated(root,name)
+}
+
+// The importer holds the original validated bytes until the new ledger is
+// ready. Require the same exact set and content before publishing. The host
+// controls whether an exclusively created ledger is now expected alongside v1.
+pub fn session_v1_unchanged(root: OwnerRoot, names: Vec<str>, contents: Vec<Vec<u8>>, with_ledger: bool) -> bool
+    needs { Bootstrap, SessionInventory, ReadOps } {
+    if names.len() != contents.len() || names.len() > 258 || names.contains("checkpoints.bin") { return false }
+    let expected = names.clone()
+    if with_ledger { expected.push("checkpoints.bin") }
+    let .Some(first) = session_inventory(root) else { return false }
+    if first != expected { return false }
+    for i in 0..names.len() {
+        let .Some(bytes) = session_v1_read_validated(root,names[i]) else { return false }
+        if bytes != contents[i] { return false }
+    }
+    session_inventory(root) == .Some(expected)
+}
+
+pub fn session_v1_retire(root: OwnerRoot, frontier: u64) -> bool needs { Bootstrap, SessionRetirement } {
+    frontier < 128 && SessionRetirement.retire(owner_token(root),frontier) == 1
+}
+
+pub fn session_reserve_new(root: OwnerRoot) -> bool needs { Bootstrap, SessionRetirement } {
+    SessionRetirement.reserve(owner_token(root)) == 1
+}

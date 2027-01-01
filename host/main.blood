@@ -1,0 +1,13 @@
+namespace owner
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, scopedfs.Bootstrap, scopedfs.ReadOps } {
+        let .Some(path) = std.sys.Env.var_non_empty("SCOPED_FS_FIXTURE_ROOT") else { return 2 }
+        let .Some(root) = scopedfs.open_owner(path) else { return 3 }
+        defer scopedfs.close_owner(root)
+        let .Some(handle) = scopedfs.grant_read(root, "allowed.txt", 64) else { return 4 }
+        let .Some(data) = consumer.observe(handle) else { return 5 }
+        let .Ok(text) = try std.text.from_utf8_slice(data) else { return 6 }
+        if (try std.sys.Stdio.write_out(text)).is_err() { return 7 }
+        0
+    }
+}

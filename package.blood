@@ -1,0 +1,2 @@
+Package { name: "owner", version: "0.1.0", src: "host", entry: "owner.main", caps: [.Env, .Stdio],
+ test_caps: [.Fs, .Random, .Process, .Clock], deps: [Dep { name: "scopedfs", allow_ffi: true }, Dep { name: "consumer" }] }

@@ -1,0 +1,33 @@
+namespace owner
+
+test "scoped index grants four exact immutable generation slots and revokes all copies" {
+    provide { std.sys.Host, scopedfs.Bootstrap, scopedfs.ReadOps, scopedfs.IndexAdmin, scopedfs.IndexOps } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let corpus = temp.join("corpus")?
+        let index = temp.join("index")?
+        let nested = std.path.join(index,"inner")
+        std.sys.Fs.create_dir(corpus)?
+        std.sys.Fs.create_dir_mode(index,448)?
+        std.sys.Fs.create_dir_mode(nested,448)?
+        let assert .Some(corpus_root) = scopedfs.open_owner(corpus)
+        defer scopedfs.close_owner(corpus_root)
+        let assert .Some(nested_root) = scopedfs.open_owner(nested)
+        defer scopedfs.close_owner(nested_root)
+        let assert .Some(root) = scopedfs.open_owner(index)
+        let assert .Some(owner) = scopedfs.open_index(root)
+        assert scopedfs.index_separate(owner,corpus_root)
+        assert !scopedfs.index_separate(owner,root) && !scopedfs.index_separate(owner,nested_root)
+        let generation = "a".repeat(64)
+        assert scopedfs.grant_index(owner,"../elsewhere",0).is_none() && scopedfs.grant_index(owner,generation,4).is_none()
+        let assert .Some(slot) = scopedfs.grant_index(owner,generation,3)
+        assert scopedfs.index_publish(slot,"original")
+        assert !scopedfs.index_publish(slot,"replacement")
+        let assert .Some(raw) = scopedfs.index_read(slot)
+        assert std.text.from_utf8(raw)? == "original"
+        let assert .Some(second) = scopedfs.grant_index(owner,generation,2)
+        scopedfs.close_owner(root)
+        assert !scopedfs.index_publish(second,"revoked") && scopedfs.index_read(slot).is_none()
+        assert std.sys.Fs.list(index)?.len() == 2
+    }
+}

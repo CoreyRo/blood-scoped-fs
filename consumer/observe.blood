@@ -1,0 +1,4 @@
+namespace consumer
+pub fn observe(approved: scopedfs.ExactRead) -> Option<Vec<u8>> needs { scopedfs.ReadOps } {
+    scopedfs.read(approved)
+}
